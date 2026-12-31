@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .presence import path_entries
 import re
 import shlex
 import stat
@@ -108,7 +109,7 @@ def read_text(p: Path, errors: List[Tuple[str, str]], disp: str = "", limit: int
 
 def safe_listdir(p: Path) -> List[Path]:
     try:
-        return sorted(x for x in p.iterdir())
+        return sorted(x for x in path_entries(p))
     except OSError:
         return []
 

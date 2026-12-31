@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .presence import path_is_file
 import re
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
@@ -43,19 +44,19 @@ class BootChain:
 
     def load(self) -> "BootChain":
         dg = self.p("/etc/default/grub")
-        if dg.is_file():
+        if path_is_file(dg):
             self.grub_default_path = dg
             t = self.text(dg) or ""
             extra = ""
             dd = self.p("/etc/default/grub.d")
             for f in safe_listdir(dd):
-                if f.suffix == ".cfg" and f.is_file():
+                if f.suffix == ".cfg" and path_is_file(f):
                     extra += "\n" + (self.text(f) or "")
             self.grub_default, self.grub_default_lines = parse_shell_vars(t + extra)
         seen: Set[str] = set()
         for c in _GRUB_CFG_CANDIDATES:
             rp = self.p(c)
-            if rp.is_file():
+            if path_is_file(rp):
                 try:
                     key = str(rp.resolve())
                 except OSError:
@@ -63,10 +64,10 @@ class BootChain:
                 if key not in seen:
                     seen.add(key)
                     self.grub_cfgs.append(rp)
-        self.grub_d = [f for f in safe_listdir(self.p("/etc/grub.d")) if f.is_file()]
+        self.grub_d = [f for f in safe_listdir(self.p("/etc/grub.d")) if path_is_file(f)]
         for ld in _LOADER_DIRS:
             rp = self.p(ld)
-            if (rp / "loader.conf").is_file() and self.loader_conf is None:
+            if path_is_file(rp / "loader.conf") and self.loader_conf is None:
                 self.loader_conf = rp / "loader.conf"
             for e in safe_listdir(rp / "entries"):
                 if e.suffix == ".conf" and e not in self.loader_entries:
@@ -78,7 +79,7 @@ class BootChain:
         if self.cmdline_arg is not None:
             self.sources.append(("--cmdline", self.cmdline_arg, "<argument>", 0))
         pc = self.p("/proc/cmdline")
-        if pc.is_file():
+        if path_is_file(pc):
             t = self.text(pc)
             if t is not None:
                 self.proc_cmdline = t.strip().replace("\x00", " ")
@@ -91,7 +92,7 @@ class BootChain:
             self.sources.append(("GRUB_CMDLINE_LINUX[_DEFAULT]", joined,
                                  self.d(self.grub_default_path) if self.grub_default_path else "", ln))
         kc = self.p("/etc/kernel/cmdline")
-        if kc.is_file():
+        if path_is_file(kc):
             t = self.text(kc) or ""
             self.sources.append(("/etc/kernel/cmdline (UKI / kernel-install)", " ".join(t.split()), self.d(kc), 1))
         for e in self.loader_entries:

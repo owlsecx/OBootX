@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .presence import path_exists, path_is_dir, path_is_file
 import gzip
 import lzma
 import re
@@ -112,9 +113,9 @@ def audit_secureboot(bc: BootChain) -> Tuple[List[Dict[str, Any]], Dict[str, Any
         src = sb_file
     efi_dir = bc.p("/sys/firmware/efi")
     vars_dir = efi_dir / "efivars"
-    if efi_dir.is_dir():
+    if path_is_dir(efi_dir):
         bc.efi = True
-    if vars_dir.is_dir():
+    if path_is_dir(vars_dir):
         sbv = read_efivar(vars_dir / ("SecureBoot-" + _EFI_GLOBAL))
         if sbv is not None and state["enabled"] is None:
             state["enabled"] = bool(sbv[:1] == b"\x01")
@@ -127,11 +128,11 @@ def audit_secureboot(bc: BootChain) -> Tuple[List[Dict[str, Any]], Dict[str, Any
             if mv is not None and mv[:1] == b"\x01":
                 state["validation_off"] = True
         pend = [n for n in ("MokNew-" + _EFI_SHIM, "MokDel-" + _EFI_SHIM, "MokPW-" + _EFI_SHIM)
-                if (vars_dir / n).exists()]
+                if path_exists(vars_dir / n)]
         if pend:
             ff.append(finding("OBX-411", file=bc.d(vars_dir), evidence=", ".join(p.split("-")[0] for p in pend)))
     if state["enabled"] is None:
-        if bc.efi is False or (bc.p("/sys/firmware").is_dir() and not efi_dir.is_dir()):
+        if bc.efi is False or (path_is_dir(bc.p("/sys/firmware")) and not path_is_dir(efi_dir)):
             ff.append(finding("OBX-412", evidence="/sys/firmware/efi absent"))
         else:
             ff.append(finding("OBX-404"))
@@ -292,15 +293,15 @@ def scan_initramfs(path: Path, max_mb: int = 256) -> Dict[str, Any]:
 def initrd_images(bc: BootChain) -> List[Path]:
     out: List[Path] = []
     for f in safe_listdir(bc.p("/boot")):
-        if f.is_file() and re.match(r"^(initrd(\.img)?|initramfs)([-.].*)?$", f.name) and "kdump" not in f.name:
+        if path_is_file(f) and re.match(r"^(initrd(\.img)?|initramfs)([-.].*)?$", f.name) and "kdump" not in f.name:
             out.append(f)
     return out
 
 
 def _ini_conf_files(bc: BootChain) -> List[Path]:
     fs = [bc.p("/etc/initramfs-tools/initramfs.conf")]
-    fs += [f for f in safe_listdir(bc.p("/etc/initramfs-tools/conf.d")) if f.is_file()]
-    return [f for f in fs if f.is_file()]
+    fs += [f for f in safe_listdir(bc.p("/etc/initramfs-tools/conf.d")) if path_is_file(f)]
+    return [f for f in fs if path_is_file(f)]
 
 
 def audit_initramfs(bc: BootChain) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
@@ -326,7 +327,7 @@ def audit_initramfs(bc: BootChain) -> Tuple[List[Dict[str, Any]], Dict[str, Any]
             w = where["UMASK"]
             ff.append(finding("OBX-503", file=w[0], line=w[1], evidence="UMASK=" + um))
     ch = bc.p("/etc/cryptsetup-initramfs/conf-hook")
-    if ch.is_file():
+    if path_is_file(ch):
         v, ln = parse_shell_vars(bc.text(ch) or "")
         keyfile_pattern = v.get("KEYFILE_PATTERN", "")
         if keyfile_pattern:
@@ -335,7 +336,7 @@ def audit_initramfs(bc: BootChain) -> Tuple[List[Dict[str, Any]], Dict[str, Any]
     for hd in ("/etc/initramfs-tools/hooks", "/etc/initramfs-tools/scripts", "/etc/initramfs-tools/conf.d",
                "/etc/dracut.conf.d", "/usr/lib/dracut/modules.d"):
         base = bc.p(hd)
-        if not base.is_dir():
+        if not path_is_dir(base):
             continue
         stack = [base]
         cnt = 0
@@ -345,18 +346,18 @@ def audit_initramfs(bc: BootChain) -> Tuple[List[Dict[str, Any]], Dict[str, Any]
                 cnt += 1
                 if f.is_symlink():
                     continue
-                if f.is_dir():
+                if path_is_dir(f):
                     stack.append(f)
-                if is_world_writable(f) or (is_group_writable(f) and not f.is_dir()):
+                if is_world_writable(f) or (is_group_writable(f) and not path_is_dir(f)):
                     ff.append(finding("OBX-511", file=bc.d(f), evidence=mode_str(f)))
     # dropbear ---------------------------------------------------------------
     for ddir in ("/etc/dropbear/initramfs", "/etc/dropbear-initramfs"):
         dd = bc.p(ddir)
-        if not dd.is_dir():
+        if not path_is_dir(dd):
             continue
         builder.append("dropbear")
         ak = dd / "authorized_keys"
-        if ak.is_file():
+        if path_is_file(ak):
             if is_world_readable(ak) or is_group_writable(ak) or is_world_writable(ak):
                 ff.append(finding("OBX-506", file=bc.d(ak), evidence=mode_str(ak)))
             for i, ln in enumerate((bc.text(ak) or "").splitlines(), 1):
@@ -366,7 +367,7 @@ def audit_initramfs(bc: BootChain) -> Tuple[List[Dict[str, Any]], Dict[str, Any]
                 if not re.search(r'command="[^"]*cryptroot-unlock', s) or "no-port-forwarding" not in s:
                     ff.append(finding("OBX-505", file=bc.d(ak), line=i, evidence=mask_secret(s[:60])))
         cfg = dd / "config"
-        if cfg.is_file():
+        if path_is_file(cfg):
             v, ln = parse_shell_vars(bc.text(cfg) or "")
             opts = v.get("DROPBEAR_OPTIONS", "")
             if not ("-s" in opts.split() and "-j" in opts.split() and "-k" in opts.split()):
@@ -378,7 +379,7 @@ def audit_initramfs(bc: BootChain) -> Tuple[List[Dict[str, Any]], Dict[str, Any]
                     ff.append(finding("OBX-516", file=bc.d(hk), evidence=mode_str(hk)))
     # dracut -----------------------------------------------------------------
     dfiles = [bc.p("/etc/dracut.conf")] + [f for f in safe_listdir(bc.p("/etc/dracut.conf.d")) if f.suffix == ".conf"]
-    dfiles = [f for f in dfiles if f.is_file()]
+    dfiles = [f for f in dfiles if path_is_file(f)]
     if dfiles:
         builder.append("dracut")
     for f in dfiles:

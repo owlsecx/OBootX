@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .presence import path_is_dir, path_is_file
 import re
 from typing import Any, Dict, List, Tuple
 
@@ -25,7 +26,7 @@ def audit_perms(bc: BootChain) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     summ: Dict[str, Any] = {"role": "/boot & ESP"}
     boot = bc.p("/boot")
     offline = bool(bc.ctx.root)
-    if boot.is_dir():
+    if path_is_dir(boot):
         if is_world_writable(boot) and not sticky(boot):
             ff.append(finding("OBX-601", file=bc.d(boot), evidence=mode_str(boot)))
         elif is_world_writable(boot):
@@ -36,7 +37,7 @@ def audit_perms(bc: BootChain) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
             ff.append(finding("OBX-610", file=bc.d(boot), evidence="uid " + str(file_uid(boot))))
         summ["/boot"] = mode_str(boot)
         for f in safe_listdir(boot):
-            if not f.is_file() or f.is_symlink():
+            if not path_is_file(f) or f.is_symlink():
                 continue
             n = f.name
             if re.match(r"^(vmlinuz|vmlinux|bzImage|kernel|Image)([-.].*)?$", n) or n.endswith(".efi"):
@@ -60,17 +61,17 @@ def audit_perms(bc: BootChain) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
             ff.append(finding("OBX-603", file=bc.d(cfg), evidence=mode_str(cfg)))
         summ["grub.cfg"] = mode_str(cfg)
     for g in [bc.p(x) for x in _GRUB_ENV + _GRUB_USERCFG]:
-        if g.is_file() and (is_world_writable(g) or is_group_writable(g)):
+        if path_is_file(g) and (is_world_writable(g) or is_group_writable(g)):
             ff.append(finding("OBX-612", file=bc.d(g), evidence=mode_str(g)))
     targets = ([bc.grub_default_path] if bc.grub_default_path else []) + list(bc.grub_d)
     gd = bc.p("/etc/grub.d")
-    if gd.is_dir():
+    if path_is_dir(gd):
         targets.append(gd)
     for t in targets:
         if is_world_writable(t) or is_group_writable(t):
             ff.append(finding("OBX-605", file=bc.d(t), evidence=mode_str(t)))
     fst = bc.p("/etc/fstab")
-    if fst.is_file():
+    if path_is_file(fst):
         for dev, mnt, fs, opts, ln in parse_fstab(bc.text(fst) or ""):
             if mnt in ("/boot/efi", "/efi", "/boot") and fs.lower() in ("vfat", "msdos", "fat"):
                 o = opts.lower()

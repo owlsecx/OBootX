@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from .modules import module_compare
 import sys
 import time
 
 from . import ansi as ui
-from . import __website__
+from .identity import __website__
 from .ansi import C, clear, color, pause, terminal_width
 from .modules import module_about, module_audit_local, module_audit_root, module_category_view, module_cmdline, module_demo, module_explain, module_hardening_template, module_initrd_scan, module_rules, module_secureboot, module_settings
 from .ui import banner, err, warn
@@ -20,6 +21,7 @@ _MENU_ITEMS = [
     ("R",  C.MAGENTA, "Rule Catalogue",       "IDs, severity, CWE, ATT&CK"),
     ("E",  C.MAGENTA, "Explain Rule",         "details & remediation for one rule"),
     ("D",  C.BLUE,    "Self-Test Demo",       "weak vs hardened boot chain"),
+    ("C",  C.CYAN,    "Compare Reports",      "what is new, what was resolved"),
     ("S",  C.YELLOW,  "Settings",             "thresholds, filters, masking ..."),
     ("A",  C.YELLOW,  "About",                "version & scoring model"),
     ("X",  C.RED,     "Exit",                 ""),
@@ -37,7 +39,7 @@ _DISPATCH = {
     "R": module_rules,
     "E": module_explain,
     "D": module_demo,
-    "S": module_settings,
+    "C": module_compare, "S": module_settings,
     "A": module_about,
 }
 

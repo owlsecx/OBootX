@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from . import __version__
+from .identity import __version__
 from .ansi import C
 from .boot_chain import BootChain
 from .encryption import audit_crypto
@@ -14,7 +14,7 @@ from .grub2 import audit_grub
 from .kernel_cmdline import audit_cmdline
 from .paths import Ctx
 from .rules import finding
-from .secure_boot import audit_initramfs, audit_secureboot, secureboot_lockdown_check
+from .secure_boot import initrd_images, audit_initramfs, audit_secureboot, secureboot_lockdown_check
 from .systemd_boot import audit_sdboot
 from .ui import stamp
 
@@ -89,11 +89,28 @@ _COMPONENTS: List[Tuple[str, str, Any]] = [
 ]
 
 
+def _has_data(bc: BootChain, key: str) -> bool:
+    """False if there is nothing this part could judge."""
+    if key == "cmdline":
+        return bool(bc.sources)
+    if key == "secureboot":
+        return bool(not bc.ctx.root or bc.sb_state_file or bc.mok_list_file or bc.p("/sys/firmware").is_dir())
+    if key == "initramfs":
+        return bool(initrd_images(bc)) or any(bc.p(d).exists() for d in (
+            "/etc/initramfs-tools", "/etc/dracut.conf", "/etc/dracut.conf.d", "/etc/cryptsetup-initramfs"))
+    if key == "boot":
+        return bc.p("/boot").is_dir() or bc.p("/efi").is_dir()
+    if key == "crypto":
+        return bc.p("/etc/crypttab").is_file() or bc.p("/etc/fstab").is_file()
+    return True
+
+
 def audit_chain(bc: BootChain, only: Optional[List[str]] = None) -> Dict[str, Any]:
     t0 = time.time()
     if not bc.sources and not bc.grub_cfgs and bc.loader_conf is None:
         bc.load()
     reports: List[Dict[str, Any]] = []
+    absent: List[str] = []
     for key, label, fn in _COMPONENTS:
         if only and key not in only:
             continue
@@ -102,6 +119,9 @@ def audit_chain(bc: BootChain, only: Optional[List[str]] = None) -> Dict[str, An
         if key == "sdboot" and not bc.has_sdboot():
             continue
         if key == "boot" and not CONFIG.get("check_perms", True):
+            continue
+        if not _has_data(bc, key):
+            absent.append(label)
             continue
         ff: List[Dict[str, Any]] = []
         summ: Dict[str, Any] = {}
@@ -118,11 +138,17 @@ def audit_chain(bc: BootChain, only: Optional[List[str]] = None) -> Dict[str, An
         reports.append({"target": label, "kind": key, "role": summ.get("role", label), "summary": summ,
                         "findings": ff, "score": compute_score(ff), "elapsed": round(time.time() - t1, 3),
                         "timestamp": stamp(utc=True) + "Z"})
+    if not reports:
+        return {"tool": "OBootX", "version": __version__, "generated": stamp(utc=True) + "Z",
+                "root": str(bc.ctx.root) if bc.ctx.root else None, "host": bc.ctx.label(),
+                "elapsed": round(time.time() - t0, 3), "reports": [], "overall": compute_score([])}
     inv: List[Dict[str, Any]] = []
     for disp, e in bc.errors:
         inv.append(finding("OBX-908", file=disp, evidence=e))
     if not bc.has_grub() and not bc.has_sdboot() and (not only or "grub" in only or "sdboot" in only):
         inv.append(finding("OBX-909", evidence="searched /boot/grub*, /etc/default/grub, /boot/loader, /efi/loader"))
+    if absent:
+        inv.append(finding("OBX-906", title="Not graded, nothing found", evidence=", ".join(absent)))
     inv.append(finding("OBX-906", evidence="grub=" + str(bc.has_grub()) + " systemd-boot=" + str(bc.has_sdboot()) +
                        " cmdline sources=" + str(len(bc.sources)) + " secure-boot=" +
                        {True: "on", False: "off", None: "unknown"}[bc.sb_enabled]))

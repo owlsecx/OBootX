@@ -4,17 +4,17 @@
 GRUB2 · systemd-boot · kernel cmdline · Secure Boot / MOK · initramfs · /boot &amp; ESP</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Platform-Linux-0a0a0a?style=flat-square&labelColor=b30000" alt="Platform Linux"/>
-  <img src="https://img.shields.io/badge/Category-OHarden-0a0a0a?style=flat-square&labelColor=b30000" alt="Category OHarden"/>
-  <img src="https://img.shields.io/badge/License-GPL--3.0--only-0a0a0a?style=flat-square&labelColor=b30000" alt="License GPL-3.0-only"/>
-  <img src="https://img.shields.io/badge/Python%203-0a0a0a?style=flat-square&labelColor=b30000" alt="Python 3"/>
-  <img src="https://img.shields.io/badge/Deps-stdlib%20only-0a0a0a?style=flat-square&labelColor=b30000" alt="Deps stdlib only"/>
-  <img src="https://img.shields.io/badge/OwlSec-Toolkit-0a0a0a?style=flat-square&labelColor=b30000" alt="OwlSec Toolkit"/>
-  <img src="https://img.shields.io/badge/Version-1.0-0a0a0a?style=flat-square&labelColor=b30000" alt="Version 1.0"/>
+  <img src="https://img.shields.io/badge/Platform-Linux-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Category-OHarden-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/License-GPL--3.0--only-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Python%203-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Deps-stdlib%20only-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/OwlSec-Toolkit-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Version-2.0.0-0a0a0a?style=flat-square&labelColor=b30000"/>
 </p>
 
 <p align="center">
-  <a href="https://github.com/owlsecx/OBootX/releases/tag/v1.0"><b>⬇️ Download v1.0</b></a> ·
+  <a href="https://github.com/owlsecx/OBootX/releases/tag/v2.0.0"><b>⬇️ Download v2.0.0</b></a> ·
   <a href="https://owlsec.org"><b>owlsec.org</b></a>
 </p>
 
@@ -58,7 +58,10 @@ exact config to fix it, without touching the bootloader. That is OBootX.
 - **Boot-disk encryption** layout (LUKS / PBKDF2 iterations)
 - CWE + MITRE ATT&CK mapping, 0–100 score, A+…F grade
 - Hardened configuration templates; `--demo` self-test; `--fail-on` CI gate
-- Exports TXT / MD / JSON / CSV / SARIF; `--root` for mounted images
+- Exports HTML / TXT / MD / JSON / CSV / SARIF; `--root` for mounted images
+- **Accepted findings** — a JSON list with reason and end date keeps known exceptions out of the score
+- **Comparison** — what is new and what was resolved since an earlier report
+- **No false A** — a file without any mokutil setting is refused instead of graded
 
 ---
 
@@ -72,7 +75,7 @@ exact config to fix it, without touching the bootloader. That is OBootX.
 ## 📥 Install / Download
 
 **Prebuilt Linux x86-64 binary** — download `OBootX` from the
-[v1.0 release](https://github.com/owlsecx/OBootX/releases/tag/v1.0):
+[v2.0.0 release](https://github.com/owlsecx/OBootX/releases/tag/v2.0.0):
 
 ```bash
 chmod +x OBootX
@@ -97,7 +100,25 @@ OBootX --demo                            # self-test
 OBootX --scan                            # audit this host's boot chain
 OBootX --root /mnt/image --format sarif -o boot.sarif --fail-on high
 OBootX --list-rules
+OBootX --root ./image -o report.html            # the file name decides the format
+OBootX --root ./image --accept accepted.json    # known exceptions, see below
+OBootX --root ./image --baseline old.json       # new and resolved findings
+OBootX --compare old.json new.json -o diff.html # two saved reports
 ```
+
+Exit codes: `0` done, `1` error or a file that is not a mokutil configuration, `2` the
+`--fail-on` level was reached (with a comparison: by a new finding), `3` the self-test failed.
+
+### Accepted findings
+
+```json
+[
+  {"rule": "OBX-001", "where": "*", "reason": "decided by the team", "expires": "2027-06-30"}
+]
+```
+
+`where` is compared with the file, `file:line`, the target and the evidence of a finding and may
+use `*` and `?`; `expires` is optional. Accepted findings leave the score but stay listed.
 
 Run `python3 -m obootx` with no arguments for the interactive menu where available. `--help` lists every option.
 
@@ -135,6 +156,14 @@ obootx/rules.py
 obootx/save.py
 obootx/secure_boot.py
 obootx/systemd_boot.py
+obootx/identity.py
+obootx/accepted.py
+obootx/compare.py
+obootx/html_report.py
+obootx/htmlkit.py
+obootx/interrupt.py
+obootx/presence.py
+obootx/recognise.py
 obootx/ui.py
 ```
 

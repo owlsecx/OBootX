@@ -1,5 +1,18 @@
 from __future__ import annotations
 
+from .accepted import apply_accepted, load_accepted
+from .compare import DIFF_FORMATS, compare_reports, load_report, render_diff
+from .ansi import _strip_ansi
+
+
+
+
+
+
+from .recognise import known_only
+from .presence import denied_notes
+import contextlib
+from .presence import path_is_dir, path_is_file
 from .ansi import set_no_color
 
 import argparse
@@ -8,9 +21,9 @@ import io
 import json
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from . import __version__, __website__
+from .identity import __version__, __website__
 from .audit import _COMPONENTS, filter_min, run_audit, worst_severity
 from .configuration import CONFIG
 from .demo import run_demo
@@ -33,6 +46,8 @@ _EPILOG = """examples:
   OBootX --template grub > grub-hardened.txt
   OBootX --demo                                         self-test (exit 3 if a detection is missed)
 
+  OBootX … -o report.html --accept accepted.json      known exceptions stay out of the score
+  OBootX … --baseline old.json                        what is new, what was resolved
 exit codes: 0 ok · 1 error · 2 --fail-on threshold reached · 3 demo self-test failed
 """
 
@@ -78,6 +93,30 @@ def _list_rules_text(fmt: str) -> str:
     return "\n".join(L)
 
 
+def audit_args(args: argparse.Namespace, state_files: List[Path], only: Optional[List[str]]) -> Dict[str, Any]:
+    """Audit the host or root of the options with the mokutil exports that were recognised."""
+    known = lambda f: f if f and Path(f).expanduser() in state_files else None
+    return run_audit(args.root, cmdline=args.cmdline, sb_state=known(args.sb_state), mok_list=known(args.mok_list),
+                     live_mokutil=args.mokutil, only=only)
+
+
+def _show_diff(diff: Dict[str, Any], fmt: str, args: argparse.Namespace) -> int:
+    """Print or save a comparison; --fail-on looks at the new findings."""
+    if fmt not in DIFF_FORMATS:
+        print(f"[ERROR] a comparison cannot be written as {fmt}", file=sys.stderr)
+        return 1
+    rc = 0
+    if fmt != "txt" or args.output:
+        rc = _emit(DIFF_FORMATS[fmt](diff), args.output)
+    else:
+        render_diff(diff)
+    floor = args.fail_on or CONFIG.get("fail_on", "none")
+    if floor != "none" and any(sev_at_least(f["severity"], floor) for f in diff["added"]):
+        print(f"[FAIL] new finding at or above --fail-on '{floor}'", file=sys.stderr)
+        return 2
+    return rc
+
+
 def cli_main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="OBootX", epilog=_EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -99,7 +138,13 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--sarif", action="store_true", help="shortcut for --format sarif")
     parser.add_argument("--md", action="store_true", help="shortcut for --format md")
     parser.add_argument("--csv", action="store_true", help="shortcut for --format csv")
-    parser.add_argument("-o", "--output", help="write report to file")
+    parser.add_argument("--html", action="store_true", help="shortcut for --format html")
+    parser.add_argument("-o", "--output", metavar="FILE",
+                        help="write the report to a file; its ending decides the format")
+    parser.add_argument("--accept", metavar="FILE", help="JSON list of accepted findings (see the README)")
+    parser.add_argument("--baseline", metavar="OLD.json",
+                        help="audit, then show what is new and what was resolved since a saved report")
+    parser.add_argument("--compare", nargs=2, metavar=("OLD.json", "NEW.json"), help="compare two saved reports")
     parser.add_argument("--no-perms", action="store_true", help="skip /boot & ESP permission checks")
     parser.add_argument("--no-initrd-scan", action="store_true", help="do not unpack initramfs images")
     parser.add_argument("--show-secrets", action="store_true", help="do not mask secrets in output")
@@ -122,8 +167,15 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
         CONFIG["scan_initramfs"] = False
     if args.show_secrets:
         CONFIG["show_secrets"] = True
-    fmt = ("json" if args.json else "sarif" if args.sarif else "md" if args.md else
-           "csv" if args.csv else (args.format or "txt"))
+    by_name = Path(args.output).suffix.lower().lstrip(".") if args.output else ""
+    fmt = next((k for k in EXPORTERS if k != "txt" and getattr(args, k, False)), "") or args.format or (
+        by_name if by_name in EXPORTERS else "txt")
+    if args.compare:
+        try:
+            return _show_diff(compare_reports(*map(load_report, args.compare)), fmt, args)
+        except (OSError, ValueError) as e:
+            print(f"[ERROR] {e}", file=sys.stderr)
+            return 1
 
     if args.list_rules:
         return _emit(_list_rules_text(fmt), args.output)
@@ -136,35 +188,45 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
     if args.template:
         return _emit(template_text(args.template), args.output)
     if args.demo:
-        return run_demo(verbose=not args.quiet)
+        if fmt != "txt":
+            print("[ERROR] --demo writes plain text only", file=sys.stderr)
+            return 1
+        if not args.output:
+            return run_demo(verbose=not args.quiet)
+        with contextlib.redirect_stdout(io.StringIO()) as shown_text:
+            rc = run_demo(verbose=not args.quiet)
+        return _emit(_strip_ansi(shown_text.getvalue()), args.output) or rc
     if args.initrd:
         p = Path(args.initrd).expanduser()
-        if not p.is_file():
+        if not path_is_file(p):
             print(f"[ERROR] not found: {args.initrd}", file=sys.stderr)
             return 1
         res = scan_initramfs(p, int(CONFIG.get("max_initrd_mb", 256)))
         res["image"] = str(p)
         res["mode"] = mode_str(p)
         if fmt == "json":
-            return _emit(json.dumps(res, indent=2), args.output)
+            return _emit(json.dumps(res, indent=2), args.output) or (1 if res["error"] else 0)
         L = ["image   : " + str(p), "mode    : " + res["mode"], "formats : " + " + ".join(res["formats"]),
              "members : " + str(res["files"])]
         if res["error"]:
             L.append("error   : " + res["error"])
         for name, why in res["secrets"]:
             L.append("[HIGH] " + name + "  (" + why + ")")
-        rc = _emit("\n".join(L), args.output)
+        rc = _emit("\n".join(L), args.output) or (1 if res["error"] else 0)
         if res["secrets"] and args.fail_on and args.fail_on != "none" and sev_at_least("high", args.fail_on):
             return 2
         return rc
 
-    if args.root and not Path(args.root).expanduser().is_dir():
+    if args.root and not path_is_dir(Path(args.root).expanduser()):
         print(f"[ERROR] --root is not a directory: {args.root}", file=sys.stderr)
         return 1
+    state_files: List[Path] = []
     for fopt in (args.sb_state, args.mok_list):
-        if fopt and not Path(fopt).expanduser().is_file():
+        if fopt and not path_is_file(Path(fopt).expanduser()):
             print(f"[ERROR] not found: {fopt}", file=sys.stderr)
             return 1
+        if fopt:
+            state_files.append(Path(fopt).expanduser())
     only = None
     if args.only:
         only = [x.strip() for x in args.only.split(",") if x.strip()]
@@ -172,14 +234,38 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
         if bad:
             print(f"[ERROR] unknown component(s): {', '.join(bad)}", file=sys.stderr)
             return 1
-    result = run_audit(args.root, cmdline=args.cmdline, sb_state=args.sb_state, mok_list=args.mok_list,
-                       live_mokutil=args.mokutil, only=only)
+    named = {str(p) for p in list(state_files)}
+    accepted = []
+    if args.accept or CONFIG.get("accept_file"):
+        try:
+            accepted = load_accepted(args.accept or CONFIG["accept_file"])
+        except (OSError, ValueError) as e:
+            print(f"[ERROR] {e}", file=sys.stderr)
+            return 1
+    skipped: List[Tuple[Path, str]] = []
+    state_files = known_only(state_files, skipped)
+    for p, why in skipped:
+        print(("[ERROR] " if str(p) in named else "[!] skipped, ") + f"not graded: {p} ({why})", file=sys.stderr)
+    if not (state_files or args.root or args.scan or args.cmdline is not None or args.mokutil or not named):
+        return 1
+    result = audit_args(args, state_files, only)
+    if not result["reports"]:
+        print("[ERROR] nothing to audit", file=sys.stderr)
+        return 1
+    if accepted:
+        result = apply_accepted(result, accepted)
+    result["notes"] = (result.get("notes") or []) + denied_notes()
     min_sev = args.min_severity or CONFIG.get("min_severity", "info")
-    shown = filter_min(result, min_sev)
-
-    rc = 0
+    shown = dict(filter_min(result, min_sev), min_severity=min_sev)
+    if args.baseline:
+        try:
+            return _show_diff(compare_reports(load_report(args.baseline), shown), fmt, args)
+        except (OSError, ValueError) as e:
+            print(f"[ERROR] {e}", file=sys.stderr)
+            return 1
+    rc = 1 if any(str(p) in named for p, _ in skipped) else 0
     if fmt != "txt" or args.output:
-        rc = _emit(EXPORTERS[fmt][0](shown), args.output)
+        rc = _emit(EXPORTERS[fmt][0](shown), args.output) or rc
     else:
         render_result(shown, verbose=not args.quiet)
     fail_on = args.fail_on or CONFIG.get("fail_on", "none")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .presence import path_is_file
 import re
 from typing import Any, Dict, List, Tuple
 
@@ -25,9 +26,9 @@ def audit_crypto(bc: BootChain) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     ff: List[Dict[str, Any]] = []
     summ: Dict[str, Any] = {"role": "Boot encryption"}
     ct = bc.p("/etc/crypttab")
-    entries = parse_crypttab(bc.text(ct) or "") if ct.is_file() else []
+    entries = parse_crypttab(bc.text(ct) or "") if path_is_file(ct) else []
     fst = bc.p("/etc/fstab")
-    mounts = parse_fstab(bc.text(fst) or "") if fst.is_file() else []
+    mounts = parse_fstab(bc.text(fst) or "") if path_is_file(fst) else []
     root_dev = next((m[0] for m in mounts if m[1] == "/"), "")
     boot_m = next((m for m in mounts if m[1] == "/boot"), None)
     mapped = {e[0] for e in entries}
@@ -48,7 +49,7 @@ def audit_crypto(bc: BootChain) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
             ff.append(finding("OBX-705", file=bc.d(ct), line=ln, evidence=name + " " + opts))
         if key and key not in ("none", "-") and key.startswith("/") and not key.startswith("/dev/"):
             kp = bc.p(key)
-            if kp.is_file() and (is_world_readable(kp) or is_group_readable(kp)):
+            if path_is_file(kp) and (is_world_readable(kp) or is_group_readable(kp)):
                 ff.append(finding("OBX-702", file=bc.d(kp), evidence=mode_str(kp)))
             if key.startswith("/boot/") and boot_plain:
                 ff.append(finding("OBX-703", file=bc.d(ct), line=ln, evidence=name + " keyfile " + key))

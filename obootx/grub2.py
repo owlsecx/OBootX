@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .presence import path_is_file
 import os
 import re
 from pathlib import Path
@@ -54,14 +55,16 @@ def _grub_scan_text(text: str) -> Dict[str, Any]:
 def audit_grub(bc: BootChain) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     ff: List[Dict[str, Any]] = []
     summ: Dict[str, Any] = {"role": "GRUB2"}
-    files: List[Path] = list(bc.grub_cfgs) + list(bc.grub_d) + [bc.p(u) for u in _GRUB_USERCFG if bc.p(u).is_file()]
+    files: List[Path] = list(bc.grub_cfgs) + list(bc.grub_d) + [bc.p(u) for u in _GRUB_USERCFG if path_is_file(bc.p(u))]
     agg = {"superusers": [], "pbkdf2": [], "plain": [], "entries": 0, "unrestricted": 0}
+    read: List[Path] = []
     first_cfg_info: Optional[Dict[str, Any]] = None
     min_iter = int(CONFIG.get("min_pbkdf2_iter", 10000))
     for f in files:
         t = bc.text(f)
         if t is None:
             continue
+        read.append(f)
         disp = bc.d(f)
         gi = _grub_scan_text(t)
         in_grubd = f in bc.grub_d
@@ -97,7 +100,11 @@ def audit_grub(bc: BootChain) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
             agg["entries"] = max(agg["entries"], gi["entries"])
             agg["unrestricted"] = max(agg["unrestricted"], gi["unrestricted"])
     has_pw = bool(agg["pbkdf2"] or agg["plain"])
-    if not agg["superusers"] and not has_pw:
+    unread = [bc.d(f) for f in files if f not in read]
+    if not agg["superusers"] and not has_pw and any(bc.d(f) in unread for f in bc.grub_cfgs):
+        ff.append(finding("OBX-908", title="GRUB password not checked", file=unread[0],
+                          evidence="not readable: " + ", ".join(unread[:4]) + " — run as root"))
+    elif not agg["superusers"] and not has_pw:
         ff.append(finding("OBX-001", file=bc.d(bc.grub_cfgs[0]) if bc.grub_cfgs else "/etc/grub.d",
                           evidence="no 'set superusers' / password_pbkdf2 in " + str(len(files)) + " file(s)"))
     elif agg["superusers"] and not has_pw:
@@ -138,7 +145,7 @@ def audit_grub(bc: BootChain) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
             if sec:
                 ff.append(finding("OBX-015", file=ddisp, evidence="not active: " + ", ".join(sec[:8])))
     summ.update({"grub.cfg": ", ".join(bc.d(x) for x in bc.grub_cfgs) or "not found",
-                 "superusers": ",".join(agg["superusers"]) or "none",
+                 "superusers": ",".join(agg["superusers"]) or ("not checked" if unread and not has_pw else "none"),
                  "password_pbkdf2": str(len(agg["pbkdf2"])), "plaintext": str(len(agg["plain"])),
                  "menu entries": str(agg["entries"]) + " (" + str(agg["unrestricted"]) + " unrestricted)",
                  "recovery": "disabled" if dg.get("GRUB_DISABLE_RECOVERY", "").lower() == "true" else "enabled"})
